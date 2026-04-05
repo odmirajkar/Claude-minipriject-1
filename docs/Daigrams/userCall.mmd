@@ -1,0 +1,38 @@
+flowchart TD
+    A["User(id='42', name='Alice')"] --> B
+
+    B["BaseModel.__init__()\nmain.py:253\ndata = {'id': '42', 'name': 'Alice'}"]
+
+    B --> C["self.__pydantic_validator__\n.validate_python(data)\nCrosses Python → Rust boundary"]
+
+    C --> D["pydantic-core/src/validators/model.rs\nModelValidator::validate()"]
+
+    D --> E["For each field in schema"]
+
+    E --> F["input_python.rs\nExtract value from input dict"]
+
+    F --> G{"Field type?"}
+
+    G -- int --> H["validators/int.rs\nIntValidator::validate()\n'42' → 42 coerced"]
+    G -- str --> I["validators/string.rs\nStringValidator::validate()"]
+    G -- "Union[X,Y]" --> J["validators/union.rs\nUnionValidator::validate()"]
+    G -- datetime --> K["validators/datetime.rs\nDatetimeValidator::validate()"]
+    G -- "Optional[T]" --> L["validators/nullable.rs\nNullableValidator::validate()"]
+
+    H --> M{"Custom validators?\n@field_validator"}
+    I --> M
+    J --> M
+    K --> M
+    L --> M
+
+    M -- Yes --> N["validators/function.rs\nRuns Python @field_validator\nhook via PyO3"]
+    M -- No --> O
+
+    N --> O["All fields validated\nAssemble result dict"]
+
+    O --> P{"Validation\npassed?"}
+
+    P -- Yes --> Q["Return validated\nPython object\nUser(id=42, name='Alice')"]
+    P -- No --> R["errors/line_error.rs\nCollect ValLineError\nwith field path + error type"]
+
+    R --> S["errors/validation_exception.rs\nBuild ValidationError\nRaise to Python"]

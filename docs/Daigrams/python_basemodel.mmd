@@ -1,0 +1,23 @@
+flowchart TD
+    A["Python interpreter reads:\nclass User(BaseModel): ..."] --> B
+
+    B{"Does User\nhave bases?"}
+
+    B -- No, this IS BaseModel --> C["type.__new__() — normal class creation\nno schema generation"]
+
+    B -- Yes, User subclasses BaseModel --> D["ModelMetaclass.__new__() runs\nNOT type.__new__()"]
+
+    D --> E["1. Read __annotations__\n   id: int, name: str"]
+    E --> F["2. ConfigWrapper built\n   from ConfigDict or class Config"]
+    F --> G["3. Scan namespace for\n   PrivateAttr() → __private_attributes__\n   ClassVar → __class_vars__"]
+    G --> H["4. super().__new__() called\n   Actual class object created\n   Standard Python class creation"]
+    H --> I["5. DecoratorInfos.build(cls)\n   Scans MRO for @field_validator\n   @model_validator @computed_field"]
+    I --> J["6. set_model_fields()\n   Reads annotations + Field()\n   Builds __pydantic_fields__ dict"]
+    J --> K["7. complete_model_class()\n   GenerateSchema → CoreSchema\n   Rust compiles SchemaValidator\n   Rust compiles SchemaSerializer\n   Stored on cls as class attributes"]
+    K --> L["8. __pydantic_complete__ = True"]
+
+    L --> M["Class 'User' is ready\nAll future User(...) calls\nuse pre-compiled Rust validator"]
+
+    style D fill:#f0a500,color:#000
+    style K fill:#c0392b,color:#fff
+    style M fill:#27ae60,color:#fff

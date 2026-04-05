@@ -1,0 +1,765 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Pydantic v2 — Interactive Repository Workflow</title>
+<script src="https://d3js.org/d3.v7.min.js"></script>
+<style>
+:root {
+  --bg: #0d1117; --surface: #161b22; --border: #30363d;
+  --text: #e6edf3; --muted: #8b949e;
+}
+* { margin:0; padding:0; box-sizing:border-box; }
+body { background:var(--bg); color:var(--text); font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif; height:100vh; display:flex; flex-direction:column; overflow:hidden; }
+
+header { padding:12px 24px; background:var(--surface); border-bottom:1px solid var(--border); display:flex; align-items:center; gap:16px; flex-shrink:0; }
+header h1 { font-size:17px; font-weight:600; }
+header p  { font-size:12px; color:var(--muted); }
+.badge { background:#21262d; border:1px solid var(--border); border-radius:20px; padding:2px 10px; font-size:11px; color:var(--muted); margin-left:auto; }
+
+.tabs { display:flex; gap:4px; padding:10px 24px; background:var(--surface); border-bottom:1px solid var(--border); flex-shrink:0; }
+.tab { padding:5px 14px; border:1px solid transparent; border-radius:6px; background:transparent; color:var(--muted); font-size:12px; cursor:pointer; transition:all .15s; }
+.tab:hover { background:#21262d; color:var(--text); border-color:var(--border); }
+.tab.active { background:#1f6feb; color:#fff; border-color:#1f6feb; }
+
+.canvas-wrap { flex:1; position:relative; overflow:hidden; background:var(--bg); }
+#viz { width:100%; height:100%; }
+
+/* nodes */
+.node-group { cursor:pointer; }
+.node-body { transition:filter .2s; }
+.node-group:hover .node-body { filter:brightness(1.3); }
+
+/* links */
+.link { fill:none; stroke-width:1.5; opacity:.45; transition:opacity .2s, stroke-width .2s; }
+.link.lit { opacity:.95 !important; stroke-width:2.5 !important; }
+.link.dim { opacity:.04 !important; }
+
+/* particles */
+.particle { pointer-events:none; }
+
+/* overlay UI */
+#wf-title {
+  position:absolute; top:14px; left:20px;
+  background:rgba(22,27,34,.92); border:1px solid var(--border);
+  border-radius:8px; padding:6px 14px; font-size:12px; color:var(--muted);
+  pointer-events:none;
+}
+#hint {
+  position:absolute; top:14px; right:20px;
+  background:rgba(22,27,34,.92); border:1px solid var(--border);
+  border-radius:8px; padding:6px 14px; font-size:11px; color:var(--muted);
+  pointer-events:none;
+}
+#legend {
+  position:absolute; bottom:14px; left:20px;
+  display:flex; gap:12px; flex-wrap:wrap;
+  background:rgba(22,27,34,.92); border:1px solid var(--border);
+  border-radius:8px; padding:8px 14px;
+}
+.li { display:flex; align-items:center; gap:5px; font-size:11px; color:var(--muted); }
+.ld { width:10px; height:10px; border-radius:3px; flex-shrink:0; }
+
+/* tooltip */
+#tip {
+  position:absolute; pointer-events:none;
+  background:#1c2128; border:1px solid var(--border); border-radius:10px;
+  padding:13px 16px; width:270px;
+  box-shadow:0 8px 30px rgba(0,0,0,.6);
+  opacity:0; transition:opacity .15s; z-index:99;
+}
+#tip.show { opacity:1; }
+#tip .tlayer { display:inline-block; font-size:10px; padding:2px 9px; border-radius:12px; font-weight:500; margin-bottom:7px; }
+#tip h3 { font-size:13px; font-weight:600; margin-bottom:4px; }
+#tip .tfile { font-size:10.5px; color:var(--muted); font-family:monospace; background:#21262d; border-radius:4px; padding:3px 7px; margin-bottom:8px; word-break:break-all; }
+#tip .tdesc { font-size:11.5px; color:#c9d1d9; line-height:1.55; margin-bottom:8px; }
+#tip .tkeys { display:flex; flex-wrap:wrap; gap:4px; }
+#tip .tk { font-size:10px; font-family:monospace; background:#21262d; border:1px solid #30363d; border-radius:4px; padding:2px 6px; color:#79c0ff; }
+#tip .tpin { font-size:10px; color:var(--muted); margin-top:8px; text-align:center; }
+</style>
+</head>
+<body>
+
+<header>
+  <div>
+    <h1>Pydantic v2 — Interactive Repository Workflow</h1>
+    <p>Hover any module to explore connections &nbsp;·&nbsp; Click to pin &nbsp;·&nbsp; Scroll to zoom &nbsp;·&nbsp; Drag to pan</p>
+  </div>
+  <span class="badge">D3.js v7</span>
+  <span class="badge">Pydantic v2.13</span>
+</header>
+
+<div class="tabs">
+  <button class="tab active" data-view="overview">🗺&nbsp; Architecture Overview</button>
+  <button class="tab" data-view="classdef">🏗&nbsp; Class Definition</button>
+  <button class="tab" data-view="validation">✅&nbsp; Validation Flow</button>
+  <button class="tab" data-view="serialization">📤&nbsp; Serialization Flow</button>
+</div>
+
+<div class="canvas-wrap">
+  <svg id="viz"></svg>
+  <div id="wf-title">Architecture Overview</div>
+  <div id="hint">Hover nodes to explore · Click to pin</div>
+  <div id="legend">
+    <div class="li"><div class="ld" style="background:#58a6ff"></div>User Code</div>
+    <div class="li"><div class="ld" style="background:#3fb950"></div>Public API</div>
+    <div class="li"><div class="ld" style="background:#d29922"></div>Internal</div>
+    <div class="li"><div class="ld" style="background:#f85149"></div>Rust Core</div>
+    <div class="li"><div class="ld" style="background:#56d364"></div>Output</div>
+    <div class="li"><div class="ld" style="background:#bc8cff"></div>Plugin</div>
+  </div>
+  <div id="tip"></div>
+</div>
+
+<script>
+// ─────────────────────────────────────────────────────────────
+// COLOUR PALETTE
+// ─────────────────────────────────────────────────────────────
+const C = {
+  user:'#58a6ff', public:'#3fb950', internal:'#d29922',
+  rust:'#f85149', output:'#56d364', plugin:'#bc8cff',
+};
+const LLABEL = {
+  user:'User Code', public:'Public API',
+  internal:'Internal Implementation', rust:'Rust Core (pydantic-core)',
+  output:'Output', plugin:'Plugin / Extension',
+};
+
+// ─────────────────────────────────────────────────────────────
+// DATA HELPERS
+// ─────────────────────────────────────────────────────────────
+const nd = (id,label,sub,layer,x,y,file,desc,keys,w=175,h=52)=>
+  ({id,label,sub,layer,x,y,file,desc,keys,w,h});
+const lk = (s,t,dash=false)=>({s,t,dash});
+
+// ─────────────────────────────────────────────────────────────
+// WORKFLOW DATA
+// ─────────────────────────────────────────────────────────────
+const WF = {
+
+// ── OVERVIEW ──────────────────────────────────────────────────
+overview:{
+  title:'Architecture Overview',
+  bands:[
+    {label:'User Code',   y:25,  h:95,  layer:'user'},
+    {label:'Public API',  y:150, h:105, layer:'public'},
+    {label:'Internal',    y:295, h:105, layer:'internal'},
+    {label:'Rust Core',   y:440, h:105, layer:'rust'},
+    {label:'Output',      y:585, h:95,  layer:'output'},
+  ],
+  nodes:[
+    nd('user_code','Your Code','User-defined models','user',570,65,
+      '','Python code that imports Pydantic. Defines models, calls validators, accesses output.',
+      ['class User(BaseModel)','User(id=1)','user.model_dump()'],200,44),
+
+    nd('main_py','main.py','BaseModel','public',120,195,
+      'pydantic/main.py',
+      'Defines BaseModel. __init__ delegates entirely to the pre-compiled Rust SchemaValidator.',
+      ['BaseModel','__init__()','model_validate()','model_dump()']),
+    nd('fields_py','fields.py','Field() / FieldInfo','public',320,195,
+      'pydantic/fields.py',
+      'FieldInfo class and Field() function for declaring validated fields with constraints, defaults and aliases.',
+      ['Field()','FieldInfo','PrivateAttr()','computed_field']),
+    nd('func_val','functional_validators.py','@field_validator','public',540,195,
+      'pydantic/functional_validators.py',
+      'Decorator API for validators. Provides @field_validator, @model_validator, AfterValidator, BeforeValidator etc.',
+      ['@field_validator','@model_validator','AfterValidator','BeforeValidator']),
+    nd('config_py','config.py','ConfigDict','public',760,195,
+      'pydantic/config.py',
+      'ConfigDict TypedDict for model configuration: strict mode, extra fields, alias generators etc.',
+      ['ConfigDict','with_config()','ExtraValues','strict']),
+    nd('json_sch','json_schema.py','GenerateJsonSchema','public',980,195,
+      'pydantic/json_schema.py',
+      'JSON Schema generation from Pydantic models. ~127KB file, handles all schema types and customisation hooks.',
+      ['GenerateJsonSchema','model_json_schema()','JsonSchemaValue']),
+
+    nd('model_cons','_model_construction.py','ModelMetaclass','internal',180,345,
+      'pydantic/_internal/_model_construction.py',
+      'ModelMetaclass and complete_model_class(). Triggered by the class keyword; orchestrates all schema setup.',
+      ['ModelMetaclass','complete_model_class()','set_model_fields()']),
+    nd('gen_sch','_generate_schema.py','GenerateSchema  (~138 KB)','internal',470,345,
+      'pydantic/_internal/_generate_schema.py',
+      'The central bridge. Largest file in the codebase. Converts Python type hints + config into CoreSchema dicts.',
+      ['GenerateSchema','generate_schema()','match_type()']),
+    nd('decorators','_decorators.py','DecoratorInfos','internal',720,345,
+      'pydantic/_internal/_decorators.py',
+      'Processes @field_validator, @model_validator, @field_serializer. Collects metadata at class-creation time.',
+      ['DecoratorInfos','ValidatorDecoratorInfo','FieldSerializerDecoratorInfo']),
+    nd('config_int','_config.py','ConfigWrapper','internal',970,345,
+      'pydantic/_internal/_config.py',
+      'Wraps ConfigDict into a ConfigWrapper runtime object exposing config as Python attributes with defaults.',
+      ['ConfigWrapper','for_model()','core_config()']),
+
+    nd('lib_rs','lib.rs','PyO3 Bridge','rust',180,495,
+      'pydantic-core/src/lib.rs',
+      'Main Rust library entry point. Exports SchemaValidator, SchemaSerializer and ValidationError to Python via PyO3.',
+      ['SchemaValidator','SchemaSerializer','from_json()']),
+    nd('vals_rs','validators/','49 files — per-type','rust',440,495,
+      'pydantic-core/src/validators/',
+      'One validator file per type. Each implements Validator trait with validate(). Dispatched via CombinedValidator enum.',
+      ['IntValidator','StringValidator','ModelValidator','UnionValidator']),
+    nd('sers_rs','serializers/','44 files — per-type','rust',700,495,
+      'pydantic-core/src/serializers/',
+      'One serializer per type. Handles Python dict output and JSON string. Driven by CombinedSerializer enum.',
+      ['ModelSerializer','SchemaSerializer','CombinedSerializer']),
+    nd('errs_rs','errors/','6 files','rust',960,495,
+      'pydantic-core/src/errors/',
+      'ValLineError tracks field paths; ValidationError builds the final Python exception with all errors.',
+      ['ValError','ValLineError','ValidationError','ErrorType']),
+
+    nd('validated','Validated Object','User(id=42, name="Alice")','output',280,635,
+      '','Successfully validated Python object. All fields type-coerced and constraint-checked.',
+      ['model_fields_set','__dict__'],195,44),
+    nd('val_error','ValidationError','With field paths & types','output',590,635,
+      'pydantic_core.ValidationError',
+      'Raised when any field fails. Structured errors with location, input value and error type.',
+      ['errors()','error_count()','json()'],210,44),
+    nd('json_out','dict / JSON string','.model_dump() output','output',900,635,
+      '','Serialized output: Python dict from model_dump() or JSON string from model_dump_json().',
+      ['model_dump()','model_dump_json()','include=','exclude='],210,44),
+  ],
+  links:[
+    lk('user_code','main_py'), lk('user_code','fields_py'),
+    lk('user_code','func_val'), lk('user_code','config_py'),
+    lk('main_py','model_cons'), lk('fields_py','model_cons'),
+    lk('func_val','decorators'), lk('config_py','config_int'),
+    lk('json_sch','gen_sch'),
+    lk('model_cons','gen_sch'), lk('decorators','gen_sch'), lk('config_int','gen_sch'),
+    lk('gen_sch','lib_rs'),
+    lk('lib_rs','vals_rs'), lk('lib_rs','sers_rs'),
+    lk('vals_rs','errs_rs'),
+    lk('lib_rs','validated'), lk('errs_rs','val_error'), lk('sers_rs','json_out'),
+  ],
+},
+
+// ── CLASS DEFINITION ──────────────────────────────────────────
+classdef:{
+  title:'Class Definition Flow  (runs once — at import time)',
+  nodes:[
+    nd('cls_stmt','class User(BaseModel):','Python class keyword','user',570,55,
+      '','Python processes the class statement, invokes ModelMetaclass instead of type().',
+      ['class keyword','ModelMetaclass'],290,44),
+
+    nd('meta','ModelMetaclass.__new__()','_model_construction.py:84','internal',570,148,
+      'pydantic/_internal/_model_construction.py',
+      '__new__ runs ONCE when the class is defined. Orchestrates annotation reading, config, field collection and schema compilation.',
+      ['ModelMetaclass','__new__()','ABCMeta'],280,48),
+
+    nd('read_ann','Read __annotations__','id: int, name: str, …','internal',220,248,
+      'pydantic/_internal/_model_construction.py:112',
+      'Reads raw annotations from the class namespace. Handles __future__ annotations and Python 3.14+ annotationlib.',
+      ['__annotations__','raw_annotations'],215,48),
+    nd('cfg_wrap','ConfigWrapper.for_model()','_config.py','internal',570,248,
+      'pydantic/_internal/_config.py',
+      'Merges ConfigDict from the class and its parents into a runtime ConfigWrapper with attribute access.',
+      ['ConfigWrapper','for_model()','ConfigDict'],240,48),
+    nd('prv_attr','inspect_namespace()','PrivateAttr / ClassVar','internal',920,248,
+      'pydantic/_internal/_model_construction.py',
+      'Scans the namespace before class creation to identify PrivateAttr() and ClassVar annotations.',
+      ['inspect_namespace()','PrivateAttr','ClassVar'],215,48),
+
+    nd('super_new','super().__new__()','Class object created','internal',570,348,
+      'pydantic/_internal/_model_construction.py:156',
+      'Calls ABCMeta.__new__() — standard Python class creation. The class object now exists but has no schema.',
+      ['ABCMeta.__new__()'],215,48),
+
+    nd('dec_info','DecoratorInfos.build()','_decorators.py','internal',220,448,
+      'pydantic/_internal/_decorators.py',
+      'Scans the MRO for all @field_validator, @model_validator, @computed_field decorators and stores their metadata.',
+      ['DecoratorInfos','build()','@field_validator'],215,48),
+    nd('set_fld','set_model_fields()','_fields.py','internal',570,448,
+      'pydantic/_internal/_model_construction.py:560',
+      'Calls collect_model_fields() to build __pydantic_fields__ — a dict of field_name → FieldInfo.',
+      ['set_model_fields()','collect_model_fields()','__pydantic_fields__'],215,48),
+
+    nd('complete','complete_model_class()','_model_construction.py:594','internal',570,548,
+      'pydantic/_internal/_model_construction.py',
+      'The critical function. Runs GenerateSchema, compiles Rust validator + serializer, sets __signature__.',
+      ['complete_model_class()','GenerateSchema','SchemaValidator'],265,48),
+
+    nd('gen_schema','GenerateSchema.generate_schema()','_generate_schema.py  ~138KB','internal',570,648,
+      'pydantic/_internal/_generate_schema.py',
+      'Walks type annotations, FieldInfo and decorator metadata to build a CoreSchema dict understood by pydantic-core.',
+      ['GenerateSchema','generate_schema()','CoreSchema'],280,48),
+
+    nd('pyd_val','__pydantic_validator__','Rust SchemaValidator','rust',330,748,
+      'pydantic-core/src/lib.rs',
+      'Compiled Rust validator stored as a class attribute. Used by BaseModel.__init__() on every instance creation.',
+      ['SchemaValidator','validate_python()','validate_json()'],225,48),
+    nd('pyd_ser','__pydantic_serializer__','Rust SchemaSerializer','rust',810,748,
+      'pydantic-core/src/lib.rs',
+      'Compiled Rust serializer stored as a class attribute. Used by model_dump() and model_dump_json().',
+      ['SchemaSerializer','to_python()','to_json()'],225,48),
+
+    nd('done','__pydantic_complete__ = True','Class is ready','output',570,848,
+      '','The class is fully set up. All future User(…) calls use the pre-compiled Rust validator — zero setup overhead.',
+      ['__pydantic_complete__'],255,44),
+  ],
+  links:[
+    lk('cls_stmt','meta'),
+    lk('meta','read_ann'), lk('meta','cfg_wrap'), lk('meta','prv_attr'),
+    lk('read_ann','super_new'), lk('cfg_wrap','super_new'), lk('prv_attr','super_new'),
+    lk('super_new','dec_info'), lk('super_new','set_fld'),
+    lk('dec_info','complete'), lk('set_fld','complete'),
+    lk('complete','gen_schema'),
+    lk('gen_schema','pyd_val'), lk('gen_schema','pyd_ser'),
+    lk('pyd_val','done'), lk('pyd_ser','done'),
+  ],
+},
+
+// ── VALIDATION ────────────────────────────────────────────────
+validation:{
+  title:'Validation Flow  (runs on every User(…) call)',
+  nodes:[
+    nd('call',"User(id='42', name='Alice')",'Runtime instantiation','user',570,55,
+      '','Every model instantiation runs through this path. The Rust validator is already compiled — no setup needed.',
+      ["User()",'model_validate()','model_validate_json()'],280,44),
+
+    nd('base_init','BaseModel.__init__()','main.py:253','public',570,148,
+      'pydantic/main.py',
+      '__init__ is defined ONCE on BaseModel. It calls self.__pydantic_validator__.validate_python(data). The validator is unique per subclass.',
+      ['__init__()','__pydantic_validator__','__tracebackhide__'],245,48),
+
+    nd('rust_bnd','Python → Rust Boundary','PyO3 · lib.rs','rust',570,248,
+      'pydantic-core/src/lib.rs',
+      'Data crosses from Python into the Rust runtime. validate_python() is a PyO3-exposed Rust function.',
+      ['validate_python()','PyO3','SchemaValidator'],230,48),
+
+    nd('model_v','ModelValidator','validators/model.rs','rust',570,348,
+      'pydantic-core/src/validators/model.rs',
+      'Top-level model validator. Iterates all fields, calls the appropriate per-type validator for each one.',
+      ['ModelValidator','validate()','CombinedValidator'],210,48),
+
+    nd('inp_py','input_python.rs','Extract from PyDict','rust',570,448,
+      'pydantic-core/src/input/input_python.rs',
+      'Extracts field values from the Python input (dict, dataclass, NamedTuple). Uses lookup_key for alias resolution.',
+      ['input_python.rs','PyDict','lookup_key','downcast'],210,48),
+
+    nd('int_v','IntValidator','validators/int.rs','rust',195,555,
+      'pydantic-core/src/validators/int.rs',
+      "Validates integers. '42'→42 in lax mode. Checks min/max bounds. Rejects non-numeric strings in strict mode.",
+      ['IntValidator','coerce','strict','min/max'],175,48),
+    nd('str_v','StringValidator','validators/string.rs','rust',415,555,
+      'pydantic-core/src/validators/string.rs',
+      'Validates strings. Checks min/max length and regex pattern. Coerces numbers to str in lax mode.',
+      ['StringValidator','min_length','pattern','strip'],185,48),
+    nd('union_v','UnionValidator','validators/union.rs','rust',640,555,
+      'pydantic-core/src/validators/union.rs',
+      'Handles Union[X, Y]. Tries left-to-right or uses discriminator for O(1) lookup.',
+      ['UnionValidator','discriminator','left-to-right'],185,48),
+    nd('func_v','@field_validator','validators/function.rs','rust',870,555,
+      'pydantic-core/src/validators/function.rs',
+      'Runs Python @field_validator hooks via PyO3. Supports before, after, wrap and plain modes.',
+      ['FunctionValidator','before/after/wrap','PyO3'],185,48),
+
+    nd('collect','Collect Results','All fields processed','rust',570,660,
+      'pydantic-core/src/validators/model.rs',
+      'Aggregates results from all field validators. If any field failed, collects all ValLineErrors.',
+      ['collect_errors()','ValLineError','field path'],210,48),
+
+    nd('ok','Validated Object','User(id=42, name="Alice")','output',320,760,
+      '','All fields validated and coerced. Instance populated with validated values and __pydantic_fields_set__.',
+      ['id: int = 42','name: str','__pydantic_fields_set__'],215,44),
+    nd('err','ValidationError','errors/validation_exception.rs','output',820,760,
+      'pydantic-core/src/errors/validation_exception.rs',
+      'Raised when one or more fields fail. Contains structured errors with field path, input value and error type.',
+      ['errors()','error_count()','json()','loc, msg, type'],230,44),
+  ],
+  links:[
+    lk('call','base_init'), lk('base_init','rust_bnd'), lk('rust_bnd','model_v'),
+    lk('model_v','inp_py'),
+    lk('inp_py','int_v'), lk('inp_py','str_v'), lk('inp_py','union_v'), lk('inp_py','func_v'),
+    lk('int_v','collect'), lk('str_v','collect'), lk('union_v','collect'), lk('func_v','collect'),
+    lk('collect','ok'), lk('collect','err'),
+  ],
+},
+
+// ── SERIALIZATION ─────────────────────────────────────────────
+serialization:{
+  title:'Serialization Flow  (model_dump / model_dump_json)',
+  nodes:[
+    nd('ser_call','user.model_dump()','or model_dump_json()','user',570,55,
+      'pydantic/main.py',
+      'Entry point. model_dump() returns a Python dict; model_dump_json() returns a JSON string.',
+      ['model_dump()','model_dump_json()','include=','exclude=','mode='],240,44),
+
+    nd('ser_disp','__pydantic_serializer__','.to_python() / .to_json()','public',570,148,
+      'pydantic/main.py',
+      'Calls the pre-compiled Rust SchemaSerializer. Mode (python/json) determines output format.',
+      ['__pydantic_serializer__','to_python()','to_json()','SchemaSerializer'],250,48),
+
+    nd('ser_rust','Python → Rust Boundary','lib.rs / PyO3','rust',570,248,
+      'pydantic-core/src/lib.rs',
+      'Crosses into Rust. SchemaSerializer.to_python() / to_json() are PyO3-exposed methods.',
+      ['SchemaSerializer','PyO3','SerializationMode'],230,48),
+
+    nd('model_ser','ModelSerializer','serializers/model.rs','rust',570,348,
+      'pydantic-core/src/serializers/model.rs',
+      'Top-level model serializer. Iterates all fields, handles computed fields, dispatches to per-type serializers.',
+      ['ModelSerializer','serialize()','computed_fields'],215,48),
+
+    nd('type_ser','Type Serializers','type_serializers/*','rust',310,455,
+      'pydantic-core/src/serializers/type_serializers/',
+      'Per-type serializers: int, str, list, dict, datetime, UUID, etc. Each converts Python → output format.',
+      ['IntSerializer','StrSerializer','DatetimeSerializer','UUIDSerializer'],205,48),
+    nd('func_ser','@field_serializer hook','serializers/function.rs','rust',830,455,
+      'pydantic-core/src/serializers/function.rs',
+      'Runs Python @field_serializer hooks via PyO3. Supports plain and wrap modes.',
+      ['FunctionSerializer','plain/wrap','PyO3'],210,48),
+
+    nd('filter','include / exclude filter','serializers/filter.rs','rust',310,560,
+      'pydantic-core/src/serializers/filter.rs',
+      'Applies include/exclude sets and by_alias configuration to control which fields appear in output.',
+      ['IncExFilter','include=','exclude=','by_alias='],210,48),
+    nd('extra_ser','Extra Fields Handler','serializers/extra.rs','rust',830,560,
+      'pydantic-core/src/serializers/extra.rs',
+      'Handles fields marked with extra=allow/ignore. Serializes extra fields when allowed by config.',
+      ['ExtraSerializer','extra=allow','extra=ignore'],210,48),
+
+    nd('mode_chk','Output Mode Check','Python dict or JSON?','rust',570,660,
+      'pydantic-core/src/serializers/shared.rs',
+      'Determines whether to return a Python dict or build a JSON string. JSON mode uses serde_json directly.',
+      ['SerializationMode','Python','JSON','serde_json'],215,48),
+
+    nd('dict_out','Python dict','model_dump() result','output',320,760,
+      '','Python dict with field-name (or alias) keys. Nested models recursively converted to dicts.',
+      ['{"id": 42, "name": "Alice"}','nested dicts','by_alias'],200,44),
+    nd('json_out2','JSON string','model_dump_json() result','output',820,760,
+      '','UTF-8 JSON string built in Rust via serde_json — faster than Python json.dumps(dict).',
+      ['\'{"id":42}\'','serde_json','UTF-8'],200,44),
+  ],
+  links:[
+    lk('ser_call','ser_disp'), lk('ser_disp','ser_rust'), lk('ser_rust','model_ser'),
+    lk('model_ser','type_ser'), lk('model_ser','func_ser'),
+    lk('type_ser','filter'), lk('func_ser','extra_ser'),
+    lk('filter','mode_chk'), lk('extra_ser','mode_chk'),
+    lk('mode_chk','dict_out'), lk('mode_chk','json_out2'),
+  ],
+},
+
+}; // end WF
+
+// ─────────────────────────────────────────────────────────────
+// SVG & ZOOM SETUP
+// ─────────────────────────────────────────────────────────────
+const svg = d3.select('#viz');
+const zoomG = svg.append('g').attr('class','zoom-layer');
+
+const zoom = d3.zoom()
+  .scaleExtent([0.2, 4])
+  .on('zoom', e => zoomG.attr('transform', e.transform));
+svg.call(zoom);
+
+// Defs: arrows + glow + gradients
+(function setupDefs() {
+  const defs = svg.append('defs');
+
+  // Arrow markers
+  const layers = Object.keys(C).concat(['default']);
+  layers.forEach(k => {
+    const col = C[k] || '#8b949e';
+    defs.append('marker')
+      .attr('id','arr-'+k)
+      .attr('viewBox','0 -5 10 10')
+      .attr('refX', 9).attr('refY', 0)
+      .attr('markerWidth', 6).attr('markerHeight', 6)
+      .attr('orient','auto')
+      .append('path').attr('d','M0,-5L10,0L0,5').attr('fill', col);
+  });
+
+  // Glow
+  const gf = defs.append('filter').attr('id','glow')
+    .attr('x','-60%').attr('y','-60%').attr('width','220%').attr('height','220%');
+  gf.append('feGaussianBlur').attr('stdDeviation','4').attr('result','b');
+  const fm = gf.append('feMerge');
+  fm.append('feMergeNode').attr('in','b');
+  fm.append('feMergeNode').attr('in','SourceGraphic');
+
+  // Gradients per layer
+  Object.entries(C).forEach(([k,col]) => {
+    const g = defs.append('linearGradient').attr('id','grd-'+k)
+      .attr('x1','0%').attr('y1','0%').attr('x2','0%').attr('y2','100%');
+    g.append('stop').attr('offset','0%')
+      .attr('stop-color', d3.color(col) ? d3.color(col).brighter(.5) : col);
+    g.append('stop').attr('offset','100%')
+      .attr('stop-color', d3.color(col) ? d3.color(col).darker(.8) : col);
+  });
+})();
+
+// ─────────────────────────────────────────────────────────────
+// STATE
+// ─────────────────────────────────────────────────────────────
+let animTimer = null;
+let pinned = false;
+let curView = 'overview';
+
+// ─────────────────────────────────────────────────────────────
+// RENDER
+// ─────────────────────────────────────────────────────────────
+function render(viewName) {
+  curView = viewName;
+  const data = WF[viewName];
+  document.getElementById('wf-title').textContent = data.title;
+
+  if (animTimer) { animTimer.stop(); animTimer = null; }
+  pinned = false; hideTooltip();
+  zoomG.selectAll('*').remove();
+
+  // Node map & adjacency
+  const nm = {}; data.nodes.forEach(n => { nm[n.id] = n; });
+  const adj = {}; data.nodes.forEach(n => { adj[n.id] = new Set(); });
+  data.links.forEach(l => { adj[l.s].add(l.t); adj[l.t].add(l.s); });
+
+  // Bounds → initial fit
+  fitView(data.nodes);
+
+  // ── LAYER BANDS (overview only) ─────────────────────────────
+  if (data.bands) {
+    const bandG = zoomG.append('g').attr('class','bands');
+    const allX  = data.nodes.flatMap(n => [n.x - n.w/2, n.x + n.w/2]);
+    const minX  = Math.min(...allX) - 30;
+    const bw    = Math.max(...allX) - minX + 30;
+
+    data.bands.forEach(b => {
+      bandG.append('rect')
+        .attr('x', minX).attr('y', b.y).attr('width', bw).attr('height', b.h).attr('rx', 6)
+        .attr('fill', C[b.layer]).attr('opacity', .05);
+      bandG.append('text')
+        .attr('x', minX + 8).attr('y', b.y + 15)
+        .attr('fill', C[b.layer]).attr('font-size', '10px').attr('opacity', .55)
+        .attr('font-weight','600').text(b.label.toUpperCase());
+    });
+  }
+
+  // ── LINKS ───────────────────────────────────────────────────
+  const linkG = zoomG.append('g').attr('class','link-group');
+  const linkSel = linkG.selectAll('path')
+    .data(data.links).enter().append('path')
+    .attr('class','link')
+    .attr('id', (_,i) => `lp-${viewName}-${i}`)
+    .attr('d', d => bezier(nm[d.s], nm[d.t]))
+    .attr('stroke', d => C[nm[d.s]?.layer] || '#8b949e')
+    .attr('stroke-dasharray', d => d.dash ? '6,4' : 'none')
+    .attr('marker-end', d => `url(#arr-${nm[d.s]?.layer || 'default'})`);
+
+  // ── NODES ───────────────────────────────────────────────────
+  const nodeG = zoomG.append('g').attr('class','node-group');
+  const nodeSel = nodeG.selectAll('g')
+    .data(data.nodes).enter().append('g')
+    .attr('class','node-group')
+    .attr('id', d => 'ng-'+d.id)
+    .attr('transform', d => `translate(${d.x},${d.y})`)
+    .on('mouseenter', function(ev,d) { if (!pinned) doHover(d,ev,nodeSel,linkSel,adj); })
+    .on('mousemove',  function(ev)   { if (!pinned) moveTip(ev); })
+    .on('mouseleave', function()     { if (!pinned) { clearHL(nodeSel,linkSel); hideTooltip(); } })
+    .on('click', function(ev,d) {
+      ev.stopPropagation();
+      pinned = !pinned;
+      if (pinned) doHover(d,ev,nodeSel,linkSel,adj);
+      else { clearHL(nodeSel,linkSel); hideTooltip(); }
+    });
+
+  // Shadow / glow ring (invisible until hover)
+  nodeSel.append('rect')
+    .attr('class','node-ring')
+    .attr('x', d => -d.w/2-4).attr('y', d => -d.h/2-4)
+    .attr('width', d => d.w+8).attr('height', d => d.h+8)
+    .attr('rx', 11).attr('fill','none')
+    .attr('stroke', d => C[d.layer]).attr('stroke-width', 2)
+    .attr('opacity', 0).attr('pointer-events','none')
+    .attr('filter','url(#glow)');
+
+  // Body
+  nodeSel.append('rect')
+    .attr('class','node-body')
+    .attr('x', d => -d.w/2).attr('y', d => -d.h/2)
+    .attr('width', d => d.w).attr('height', d => d.h)
+    .attr('rx', 8)
+    .attr('fill', d => `url(#grd-${d.layer})`)
+    .attr('stroke', d => C[d.layer]).attr('stroke-width', 1.5)
+    .attr('opacity', .92);
+
+  // Label
+  nodeSel.append('text')
+    .attr('y', d => d.sub ? -8 : 1)
+    .attr('text-anchor','middle')
+    .attr('fill','#fff')
+    .attr('font-size', d => d.label.length > 24 ? '10px' : '11.5px')
+    .attr('font-weight','600').attr('pointer-events','none')
+    .text(d => d.label);
+
+  // Sub-label
+  nodeSel.filter(d => !!d.sub).append('text')
+    .attr('y', 10).attr('text-anchor','middle')
+    .attr('fill','rgba(255,255,255,.58)')
+    .attr('font-size','9.5px').attr('pointer-events','none')
+    .text(d => d.sub);
+
+  // ── PARTICLES ───────────────────────────────────────────────
+  spawnParticles(data.links, viewName, nm);
+
+  // Click background to unpin
+  svg.on('click', () => {
+    if (pinned) { pinned=false; clearHL(nodeSel,linkSel); hideTooltip(); }
+  });
+}
+
+// ─────────────────────────────────────────────────────────────
+// FIT VIEW
+// ─────────────────────────────────────────────────────────────
+function fitView(nodes) {
+  const cw = svg.node().clientWidth;
+  const ch = svg.node().clientHeight;
+  if (!cw || !ch) return;
+
+  const xs = nodes.flatMap(n => [n.x-n.w/2, n.x+n.w/2]);
+  const ys = nodes.flatMap(n => [n.y-n.h/2, n.y+n.h/2]);
+  const minX=Math.min(...xs)-40, maxX=Math.max(...xs)+40;
+  const minY=Math.min(...ys)-40, maxY=Math.max(...ys)+40;
+  const cntW=maxX-minX, cntH=maxY-minY;
+  const scale = Math.min(cw/cntW, ch/cntH, 1.2);
+  const tx = cw/2 - (minX+cntW/2)*scale;
+  const ty = ch/2 - (minY+cntH/2)*scale;
+  svg.call(zoom.transform, d3.zoomIdentity.translate(tx,ty).scale(scale));
+}
+
+// ─────────────────────────────────────────────────────────────
+// BEZIER PATH
+// ─────────────────────────────────────────────────────────────
+function bezier(src, tgt) {
+  if (!src||!tgt) return '';
+  const x1=src.x, y1=src.y+src.h/2+2;
+  const x2=tgt.x, y2=tgt.y-tgt.h/2-2;
+  const dy=Math.abs(y2-y1);
+  const cy1=y1+dy*.4, cy2=y2-dy*.4;
+  return `M${x1},${y1} C${x1},${cy1} ${x2},${cy2} ${x2},${y2}`;
+}
+
+// ─────────────────────────────────────────────────────────────
+// HOVER
+// ─────────────────────────────────────────────────────────────
+function doHover(d, ev, nodeSel, linkSel, adj) {
+  const nb = adj[d.id] || new Set();
+
+  nodeSel.each(function(nd) {
+    const rel = nd.id===d.id || nb.has(nd.id);
+    const el = d3.select(this);
+    el.select('.node-body').attr('opacity', rel ? 1 : .07);
+    el.selectAll('text').attr('opacity', rel ? 1 : .07);
+    el.select('.node-ring').attr('opacity', nd.id===d.id ? .9 : 0);
+  });
+
+  linkSel.each(function(ld) {
+    const conn = ld.s===d.id || ld.t===d.id;
+    d3.select(this)
+      .classed('lit', conn).classed('dim', !conn);
+  });
+
+  showTip(d, ev);
+}
+
+function clearHL(nodeSel, linkSel) {
+  nodeSel.each(function() {
+    d3.select(this).select('.node-body').attr('opacity', .92);
+    d3.select(this).selectAll('text').attr('opacity', 1);
+    d3.select(this).select('.node-ring').attr('opacity', 0);
+  });
+  linkSel.classed('lit',false).classed('dim',false);
+}
+
+// ─────────────────────────────────────────────────────────────
+// TOOLTIP
+// ─────────────────────────────────────────────────────────────
+const tipEl = document.getElementById('tip');
+
+function showTip(d, ev) {
+  const col   = C[d.layer]||'#8b949e';
+  const llbl  = LLABEL[d.layer]||d.layer;
+  tipEl.innerHTML = `
+    <div class="tlayer" style="background:${col}1a;color:${col};border:1px solid ${col}44">${llbl}</div>
+    <h3>${d.label}</h3>
+    ${d.file ? `<div class="tfile">${d.file}</div>` : ''}
+    <div class="tdesc">${d.desc}</div>
+    ${d.keys?.length ? `<div class="tkeys">${d.keys.map(k=>`<span class="tk">${k}</span>`).join('')}</div>` : ''}
+    <div class="tpin">${pinned ? '📌 Pinned — click node or background to unpin' : 'Click to pin this tooltip'}</div>
+  `;
+  tipEl.classList.add('show');
+  moveTip(ev);
+}
+
+function moveTip(ev) {
+  const wrap = document.querySelector('.canvas-wrap').getBoundingClientRect();
+  let x = ev.clientX - wrap.left + 18;
+  let y = ev.clientY - wrap.top  + 18;
+  if (x + 290 > wrap.width  - 10) x = ev.clientX - wrap.left - 290 - 18;
+  if (y + 240 > wrap.height - 10) y = ev.clientY - wrap.top  - 240 - 18;
+  tipEl.style.left = x+'px';
+  tipEl.style.top  = y+'px';
+}
+
+function hideTooltip() { tipEl.classList.remove('show'); }
+
+// ─────────────────────────────────────────────────────────────
+// PARTICLES
+// ─────────────────────────────────────────────────────────────
+function spawnParticles(links, viewName, nm) {
+  const pLayer = zoomG.append('g').attr('class','p-layer');
+  const parts  = [];
+
+  links.forEach((lnk, i) => {
+    const el = document.getElementById(`lp-${viewName}-${i}`);
+    if (!el) return;
+    const len = el.getTotalLength();
+    if (len < 10) return;
+    const col = C[nm[lnk.s]?.layer] || '#79c0ff';
+
+    for (let p = 0; p < 2; p++) {
+      const circ = pLayer.append('circle')
+        .attr('r', 3.5).attr('fill', col)
+        .attr('opacity', 0).attr('filter','url(#glow)')
+        .attr('class','particle');
+      parts.push({
+        el: circ, pathEl: el, len,
+        t: p*0.5 + Math.random()*0.05,
+        speed: 0.0013 + Math.random()*0.0009,
+      });
+    }
+  });
+
+  animTimer = d3.timer(() => {
+    parts.forEach(p => {
+      p.t += p.speed;
+      if (p.t >= 1) p.t -= 1;
+      const a = p.t < .08 ? p.t/.08 : p.t > .88 ? (1-p.t)/.12 : 1;
+      try {
+        const pt = p.pathEl.getPointAtLength(p.t * p.len);
+        p.el.attr('cx', pt.x).attr('cy', pt.y).attr('opacity', a*.82);
+      } catch(_) {}
+    });
+  });
+}
+
+// ─────────────────────────────────────────────────────────────
+// TABS
+// ─────────────────────────────────────────────────────────────
+document.querySelectorAll('.tab').forEach(tab => {
+  tab.addEventListener('click', () => {
+    document.querySelectorAll('.tab').forEach(t => t.classList.remove('active'));
+    tab.classList.add('active');
+    render(tab.dataset.view);
+  });
+});
+
+// ─────────────────────────────────────────────────────────────
+// RESIZE
+// ─────────────────────────────────────────────────────────────
+window.addEventListener('resize', () => render(curView));
+
+// ─────────────────────────────────────────────────────────────
+// INIT
+// ─────────────────────────────────────────────────────────────
+render('overview');
+</script>
+</body>
+</html>

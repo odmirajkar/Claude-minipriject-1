@@ -1,0 +1,55 @@
+flowchart LR
+    subgraph PUBLIC["Public API — pydantic/"]
+        direction TB
+        P1["main.py\nBaseModel"]
+        P2["fields.py\nField() FieldInfo"]
+        P3["functional_validators.py\n@field_validator\n@model_validator"]
+        P4["functional_serializers.py\n@field_serializer\n@model_serializer"]
+        P5["type_adapter.py\nTypeAdapter[T]"]
+        P6["types.py\nStrictStr, PositiveInt\nSecretStr, ..."]
+        P7["networks.py\nHttpUrl, EmailStr"]
+        P8["json_schema.py\nGenerateJsonSchema"]
+        P9["config.py\nConfigDict"]
+        P10["errors.py\nPydanticUserError"]
+    end
+
+    subgraph INTERNAL["Internal — pydantic/_internal/"]
+        direction TB
+        I1["_model_construction.py\nModelMetaclass\ncomplete_model_class()"]
+        I2["_generate_schema.py\nGenerateSchema\n~138KB — the bridge"]
+        I3["_fields.py\ncollect_model_fields()"]
+        I4["_decorators.py\nDecoratorInfos"]
+        I5["_config.py\nConfigWrapper"]
+        I6["_generics.py\nGeneric[T] support"]
+        I7["_typing_extra.py\nType annotation utils"]
+        I8["_discriminated_union.py\nDiscriminator support"]
+    end
+
+    subgraph RUST["Rust Core — pydantic-core/src/"]
+        direction TB
+        R1["lib.rs\nPyO3 bridge\nSchemaValidator\nSchemaSerializer"]
+        R2["validators/\n49 files\nOne per type"]
+        R3["serializers/\n44 files\nOne per type"]
+        R4["input/\n8 files\nInput abstraction\nPython / JSON / String"]
+        R5["errors/\n6 files\nValError\nValidationError"]
+        R6["definitions.rs\nRecursive model support"]
+    end
+
+    subgraph COMPAT["Backwards Compat"]
+        direction TB
+        C1["deprecated/\nV1 API wrappers"]
+        C2["v1/\n26 files\nFull V1 copy"]
+        C3["_migration.py\nV1→V2 __getattr__"]
+    end
+
+    subgraph EXTRA["Extension Points"]
+        direction TB
+        E1["plugin/\nPydanticPluginProtocol"]
+        E2["experimental/\npipeline API"]
+        E3["mypy.py\nMyPy plugin"]
+    end
+
+    PUBLIC --> INTERNAL
+    INTERNAL --> RUST
+    PUBLIC -.-> COMPAT
+    PUBLIC -.-> EXTRA

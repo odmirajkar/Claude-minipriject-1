@@ -1,0 +1,32 @@
+flowchart TD
+    A["User writes:\nclass User(BaseModel):\n    id: int\n    name: str"] --> B
+
+    B["Python 'class' keyword\ntriggers ModelMetaclass.__new__\n_model_construction.py:83"]
+
+    B --> C["Read type annotations\nfrom class namespace\n__annotations__"]
+    B --> D["ConfigWrapper.for_model()\n_config.py\nWraps ConfigDict → runtime object"]
+    B --> E["DecoratorInfos.build()\n_decorators.py\nCollects @field_validator\n@model_validator etc."]
+
+    C --> F["set_model_fields()\n_model_construction.py:560\n_fields.py: collect_model_fields()\nBuilds __pydantic_fields__ dict"]
+    D --> F
+    E --> F
+
+    F --> G["complete_model_class()\n_model_construction.py:594"]
+
+    G --> H["GenerateSchema.generate_schema()\n_generate_schema.py ~138KB\nConverts Python types → CoreSchema dict"]
+
+    H --> I{"Forward refs\nor generics?"}
+    I -- Yes --> J["_generics.py\n_forward_ref.py\n_namespace_utils.py\nResolve types"]
+    J --> K
+    I -- No --> K["CoreSchema dict ready"]
+
+    K --> L["create_schema_validator()\nplugin/_schema_validator.py\nWraps with plugin hooks"]
+    K --> M["SchemaSerializer()\npydantic-core Rust"]
+
+    L --> N["pydantic-core Rust\nSchemaValidator compiled\nstored as cls.__pydantic_validator__"]
+    M --> O["pydantic-core Rust\nSchemaSerializer compiled\nstored as cls.__pydantic_serializer__"]
+
+    N --> P["generate_pydantic_signature()\n_signature.py\nStored as cls.__signature__\nfor IDE autocomplete"]
+    O --> P
+
+    P --> Q["cls.__pydantic_complete__ = True\nClass is ready"]

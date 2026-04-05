@@ -1,0 +1,25 @@
+flowchart TD
+    A["user.model_dump()\nor\nuser.model_dump_json()"] --> B
+
+    B["self.__pydantic_serializer__\n.to_python() or .to_json()\npydantic-core Rust"]
+
+    B --> C["serializers/model.rs\nModelSerializer::serialize()"]
+
+    C --> D["For each field"]
+
+    D --> E{"Serializer mode?"}
+
+    E -- "to_python()" --> F["serializers/type_serializers/\nPython objects output\ndict, list, int, str..."]
+    E -- "to_json()" --> G["serializers/shared.rs\nJSON string output\nvia serde_json"]
+
+    F --> H{"Custom serializer?\n@field_serializer\nor SerializeAsAny"}
+    G --> H
+
+    H -- Yes --> I["serializers/function.rs\nRuns Python serializer\nhook via PyO3"]
+    H -- No --> J
+
+    I --> J["Apply include/exclude\nfilters\nserializers/filter.rs"]
+
+    J --> K["Handle extra fields\nserializers/extra.rs"]
+
+    K --> L["Final output:\ndict or JSON string"]
