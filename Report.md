@@ -1,7 +1,6 @@
 # Mini Project 1 
 
-## githug reposotiry link
- https://github.com/odmirajkar/Claude-minipriject-1.git
+## github reposotiry link  https://github.com/odmirajkar/Claude-minipriject-1.git
 ---
 
 
@@ -83,7 +82,7 @@ This gives the new joiner a bird's-eye view of the repository before diving into
 
 This helps the new joiner understand how real users interact with the system and visualize the full execution path.
 
-**Prompt 3 — Danger Zones and Guardrails**
+**Prompt 3 — Important and critical files**
 > *"What are the parts of this codebase I should be most careful about changing? Look for things like: shared utilities used everywhere, undocumented logic, complex state management, tricky async flows, or anything that looks like it could break silently."*
 
 This establishes clear guardrails — helping the new joiner know which files Claude should be cautious about editing and where human review is especially important.
@@ -115,12 +114,11 @@ This establishes clear guardrails — helping the new joiner know which files Cl
 
 ## Q10. Show a Before/After Prompt Pair Where the "After" Was Significantly More Reliable. Explain What You Changed and Why.
 
-| | Prompt |
-|---|---|
-| **Vague** | "Give me an example and explain how this library is used by an end user." |
-| **Structured** | "I've just cloned the Pydantic repository. Walk me through how data validation actually works internally — start from when a user defines a `BaseModel` subclass, trace how field types are parsed and validators are registered, then show what happens step by step when `.model_validate()` is called on raw input data. Point to the actual files and functions in the repo." |
-
-The structured prompt provided specific context (freshly cloned repo), a precise entry point (`BaseModel`), and a clear end goal (tracing `.model_validate()` to actual files). This gave Claude a concrete path to follow, resulting in a far more detailed and accurate explanation.
+|Vague Prompt | Specific Prompt | why Specific prompt worked |
+|-----------|-------------------|-------------------------|
+|i am new to this team explain this repo to me|  I'm a Python developer joining the Pydantic v2 team. I'm comfortable with Python basic from automaion testing  but have no Rust                 experience. Give me a repo orientation that: (1) explains the Python/Rust split and why it exists, (2) tells me which 3 files I should  read first to start contributing, (3) tells me what to avoid touching until I understand the codebase. Cite file paths. | first prommpt also created valid answer but it was not good enough for me in Specific prompt i cleared my role, my skills and then answer was really good|
+|do performance analysis of repository |  do performance analysis of  datetime.rs and suggest how to improve it | in vague prompt it simple ignored all rust and show me improved in python script, but when i ask for specific file, token usage reduce and it was more actionable output|
+|generate html visuliazation of repository|Generate an interactive D3.js html file which will show workflows in this repository use animiation and smart highlight on overing module or file for better understanding|initial vague prompt generated basic html visulization but spefic prompt better visualaztion for me|
 
 ---
 
